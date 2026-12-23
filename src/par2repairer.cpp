@@ -3140,6 +3140,9 @@ bool Par2Repairer::ScanDataFile(DiskFile                *diskfile,    // [in]
   // of a range, just as nothing is suggested after a block is not found.
   const VerificationHashEntry *nextentry = 0;
 
+  // The last checksum for which every block with it is already found
+  AllFoundChecksum allfound;
+
   // Assume with are half way through scanning
   u64 scanoffset = scandistance >> 1;
 
@@ -3169,7 +3172,7 @@ bool Par2Repairer::ScanDataFile(DiskFile                *diskfile,    // [in]
     bool duplicate;
 
     // Look for a match
-    const VerificationHashEntry *currententry = verificationhashtable.FindMatch(nextentry, sourcefile, filechecksummer, duplicate);
+    const VerificationHashEntry *currententry = verificationhashtable.FindMatch(nextentry, sourcefile, filechecksummer, duplicate, allfound);
 
     // A match is chosen again under the claim lock, so that two files cannot
     // both claim the same block
@@ -3177,7 +3180,7 @@ bool Par2Repairer::ScanDataFile(DiskFile                *diskfile,    // [in]
     if (currententry != 0 && blocksallocated)
     {
       claim.lock();
-      currententry = verificationhashtable.FindMatch(nextentry, sourcefile, filechecksummer, duplicate);
+      currententry = verificationhashtable.FindMatch(nextentry, sourcefile, filechecksummer, duplicate, allfound);
       if (currententry == 0)
         claim.unlock();
     }

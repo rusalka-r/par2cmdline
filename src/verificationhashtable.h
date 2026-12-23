@@ -293,6 +293,16 @@ private:
   u32              mask;
 };
 
+// The last checksum for which every block with that checksum is already
+// found. While a range of a file is scanned, a block that is found stays
+// found. Thus the scan keeps this for the range and gives it to each
+// FindMatch.
+struct AllFoundChecksum
+{
+  bool valid = false;
+  u32  crc = 0;
+};
+
 // The VerificationHashTable object contains all of the VerificationHashEntry objects
 // and is used to find matches for blocks of data in a target file that is being
 // scanned.
@@ -320,10 +330,12 @@ public:
   //   checksummer - Provides the crc and hash values being tested.
   //   duplicate   - Set on return if the match would have been valid except
   //                 for the fact that the block has already been found.
+  //   allfound    - Kept by the scan of one range. See AllFoundChecksum.
   const VerificationHashEntry* FindMatch(const VerificationHashEntry *nextentry,
                                          const Par2RepairerSourceFile *sourcefile,
                                          FileCheckSummer &checksummer,
-                                         bool &duplicate) const;
+                                         bool &duplicate,
+                                         AllFoundChecksum &allfound) const;
 
   // Look up based on the block crc
   const VerificationHashEntry* Lookup(u32 crc) const;
@@ -362,7 +374,8 @@ inline const VerificationHashEntry* VerificationHashTable::Lookup(const Verifica
 inline const VerificationHashEntry* VerificationHashTable::FindMatch(const VerificationHashEntry *suggestedentry,
                                                                      const Par2RepairerSourceFile *sourcefile,
                                                                      FileCheckSummer &checksummer,
-                                                                     bool &duplicate) const
+                                                                     bool &duplicate,
+                                                                     AllFoundChecksum &allfound) const
 {
   duplicate = false;
 
@@ -425,13 +438,22 @@ inline const VerificationHashEntry* VerificationHashTable::FindMatch(const Verif
   // one only for a first block at offset 0, or for the suggested entry.
   // In all other cases, do not compute the hash. Without this, a long run of
   // a block that is in the set many times (e.g. zeros) costs one full block
-  // hash per byte.
+  // hash per byte. The scan remembers the last such crc, so that each byte of
+  // the run does not visit all the entries again.
   if (!havehash
       && checksummer.Offset() != 0
-      && (0 == suggestedentry || suggestedentry->Checksum() != crc)
-      && !VerificationHashEntry::AnyUnset(nextentry, crc))
+      && (0 == suggestedentry || suggestedentry->Checksum() != crc))
   {
-    return 0;
+    if (allfound.valid && allfound.crc == crc)
+    {
+      return 0;
+    }
+    if (!VerificationHashEntry::AnyUnset(nextentry, crc))
+    {
+      allfound.valid = true;
+      allfound.crc = crc;
+      return 0;
+    }
   }
 
   // If we don't have the hash yet, get it

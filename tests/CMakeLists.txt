@@ -141,8 +141,9 @@ foreach(script ${PAR2_INTEGRATION_TESTS})
     RUN_SERIAL TRUE)
 endforeach()
 
-# Without the fix, the scan of zero-run.tar.gz takes many minutes.
-set_tests_properties(test62 PROPERTIES TIMEOUT 120)
+# Without the fixes, the scans of zero-run.tar.gz and zero-run-many.tar.gz
+# take many minutes.
+set_tests_properties(test62 test63 PROPERTIES TIMEOUT 120)
 
 if(NOT MSVC)
   if(CMAKE_HOST_WIN32)

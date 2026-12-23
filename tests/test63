@@ -1,0 +1,58 @@
+#!/bin/sh
+
+execdir="$PWD"
+
+if [ -n "${PARVALGRINDOPTS+set}" ]
+then
+    PARBINARY="valgrind $PARVALGRINDOPTS $execdir/par2"
+elif [ "`which wine`" != "" ] && [ -f "$execdir/par2.exe" ]
+then
+    PARBINARY="wine $execdir/par2.exe"
+else
+    PARBINARY="$execdir/par2"
+fi
+
+if [ -z "$srcdir" ] || [ "." = "$srcdir" ]; then
+  srcdir="$PWD"
+  TESTDATA="$srcdir/tests"
+else
+  srcdir="$PWD/$srcdir"
+  TESTDATA="$srcdir/tests"
+fi
+
+TESTROOT="$PWD"
+
+testname=$(basename $0)
+rm -f "$testname.log"
+rm -rf "run$testname"
+
+mkdir "run$testname" && cd "run$testname" || { echo "ERROR: Could not change to test directory" ; exit 1; } >&2
+banner="Scanning a long run of a block that the set has thousands of times"
+dashes=`echo "$banner" | sed s/./-/g`
+
+echo $dashes
+echo $banner
+echo $dashes
+
+tar -xzf "$TESTDATA/zero-run-many.tar.gz" || { echo "ERROR: Could not extract PAR2 test file" ; exit 1; } >&2
+
+# The set has 32752 zero blocks of 64 bytes, and data.bin has 8 MiB more zeros
+# after them. When all of them are found, each window of zeros matches none of
+# them. It must not cost a visit to each zero block for each byte.
+# CMakeLists.txt gives this test a timeout. The verify finds all blocks only if
+# it gives 1, because the set has no recovery blocks. test62 repairs such a
+# file, so this test only verifies, which keeps it fast under valgrind.
+$PARBINARY v -q -t1 recovery.par2 > verify.out 2>&1
+verify=$?
+
+if [ $verify -ne 1 ]
+then
+    echo "ERROR: verify gave $verify, expected 1" >&2
+    cat verify.out >&2
+    exit 1
+fi
+
+cd "$TESTROOT"
+rm -rf "run$testname"
+
+exit 0

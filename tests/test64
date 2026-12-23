@@ -1,0 +1,61 @@
+#!/bin/sh
+
+execdir="$PWD"
+
+if [ -n "${PARVALGRINDOPTS+set}" ]
+then
+    PARBINARY="valgrind $PARVALGRINDOPTS $execdir/par2"
+elif [ "`which wine`" != "" ] && [ -f "$execdir/par2.exe" ]
+then
+    PARBINARY="wine $execdir/par2.exe"
+else
+    PARBINARY="$execdir/par2"
+fi
+
+if [ -z "$srcdir" ] || [ "." = "$srcdir" ]; then
+  srcdir="$PWD"
+  TESTDATA="$srcdir/tests"
+else
+  srcdir="$PWD/$srcdir"
+  TESTDATA="$srcdir/tests"
+fi
+
+TESTROOT="$PWD"
+
+testname=$(basename $0)
+rm -f "$testname.log"
+rm -rf "run$testname"
+
+mkdir "run$testname" && cd "run$testname" || { echo "ERROR: Could not change to test directory" ; exit 1; } >&2
+banner="Scanning a file that ends in zeros and is too short"
+dashes=`echo "$banner" | sed s/./-/g`
+
+echo $dashes
+echo $banner
+echo $dashes
+
+tar -xzf "$TESTDATA/zero-tail.tar.gz" || { echo "ERROR: Could not extract PAR2 test file" ; exit 1; } >&2
+
+# The last block of the set is a zero block of 1 MiB. data.bin has one other
+# byte before it and is too short. Near the end of the file, the scan fills the
+# window with zeros, so each window has the checksum of the zero block, but it
+# is too short to be that block. That must not cost a full block hash for each
+# byte. CMakeLists.txt gives this test a timeout. The one recovery block
+# rebuilds the zero block.
+$PARBINARY v -q -t1 recovery.par2 > verify.out 2>&1
+verify=$?
+
+if [ $verify -ne 1 ]
+then
+    echo "ERROR: verify gave $verify, expected 1" >&2
+    cat verify.out >&2
+    exit 1
+fi
+
+$PARBINARY r -q recovery.par2 > repair.out 2>&1 || { echo "ERROR: repair failed" ; cat repair.out ; exit 1; } >&2
+$PARBINARY v -q recovery.par2 > verify2.out 2>&1 || { echo "ERROR: verify after repair failed" ; cat verify2.out ; exit 1; } >&2
+
+cd "$TESTROOT"
+rm -rf "run$testname"
+
+exit 0

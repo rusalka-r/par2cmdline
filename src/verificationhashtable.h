@@ -90,8 +90,10 @@ public:
   // Search (starting at the specified parent) for an object with a matching hash
   static const VerificationHashEntry* Search(const VerificationHashEntry *entry, const MD5Hash &hash);
 
-  // Is there an entry with this crc (in the subtree of the specified entry) that is not set yet
-  static bool AnyUnset(const VerificationHashEntry *entry, u32 crc);
+  // Is there an entry with this crc (in the subtree of the specified entry)
+  // that is not set yet. If shortlength is not 0, the window is short, and
+  // the entry must also have that length.
+  static bool AnyUnset(const VerificationHashEntry *entry, u32 crc, u64 shortlength);
 
   // Comparison operators for searching
   bool operator <(const VerificationHashEntry &r) const
@@ -206,9 +208,10 @@ inline const VerificationHashEntry* VerificationHashEntry::Search(const Verifica
   return entry;
 }
 
-// Search the tree for an entry with this crc that is not set yet.
-// The entries with the same crc are in the subtrees of the first one found.
-inline bool VerificationHashEntry::AnyUnset(const VerificationHashEntry *entry, u32 crc)
+// Search the tree for an entry with this crc that is not set yet, and that
+// has the length of a short window. The entries with the same crc are in the
+// subtrees of the first one found.
+inline bool VerificationHashEntry::AnyUnset(const VerificationHashEntry *entry, u32 crc, u64 shortlength)
 {
   while (entry)
   {
@@ -224,10 +227,11 @@ inline bool VerificationHashEntry::AnyUnset(const VerificationHashEntry *entry, 
     {
       for (const VerificationHashEntry *same = entry; same; same = same->same)
       {
-        if (!same->IsSet())
+        if (!same->IsSet()
+            && (0 == shortlength || shortlength == same->GetDataBlock()->GetLength()))
           return true;
       }
-      if (AnyUnset(entry->left, crc))
+      if (AnyUnset(entry->left, crc, shortlength))
         return true;
       entry = entry->right;
     }
@@ -434,12 +438,14 @@ inline const VerificationHashEntry* VerificationHashTable::FindMatch(const Verif
   if (0 == nextentry)
     return 0;
 
-  // If all entries with this crc are already set, the code below can return
-  // one only for a first block at offset 0, or for the suggested entry.
-  // In all other cases, do not compute the hash. Without this, a long run of
-  // a block that is in the set many times (e.g. zeros) costs one full block
-  // hash per byte. The scan remembers the last such crc, so that each byte of
-  // the run does not visit all the entries again.
+  // The code below can return an entry that is already set, or that has the
+  // wrong length for a short window, only for a first block at offset 0, or
+  // for the suggested entry. In all other cases, if no entry with this crc is
+  // left, do not compute the hash. Without this, a long run of a block that
+  // is in the set many times (e.g. zeros), or a short window at the end of a
+  // file that ends in zeros, costs one full block hash per byte. The scan
+  // remembers the last crc for which all entries are set, so that each byte
+  // of the run does not visit all the entries again.
   if (!havehash
       && checksummer.Offset() != 0
       && (0 == suggestedentry || suggestedentry->Checksum() != crc))
@@ -448,10 +454,15 @@ inline const VerificationHashEntry* VerificationHashTable::FindMatch(const Verif
     {
       return 0;
     }
-    if (!VerificationHashEntry::AnyUnset(nextentry, crc))
+    const u64 shortlength = checksummer.ShortBlock() ? checksummer.BlockLength() : 0;
+    if (!VerificationHashEntry::AnyUnset(nextentry, crc, shortlength))
     {
-      allfound.valid = true;
-      allfound.crc = crc;
+      // With a full window, no entry is left only if all are set
+      if (0 == shortlength)
+      {
+        allfound.valid = true;
+        allfound.crc = crc;
+      }
       return 0;
     }
   }

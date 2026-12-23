@@ -90,6 +90,9 @@ public:
   // Search (starting at the specified parent) for an object with a matching hash
   static const VerificationHashEntry* Search(const VerificationHashEntry *entry, const MD5Hash &hash);
 
+  // Is there an entry with this crc (in the subtree of the specified entry) that is not set yet
+  static bool AnyUnset(const VerificationHashEntry *entry, u32 crc);
+
   // Comparison operators for searching
   bool operator <(const VerificationHashEntry &r) const
   {
@@ -201,6 +204,35 @@ inline const VerificationHashEntry* VerificationHashEntry::Search(const Verifica
   }
 
   return entry;
+}
+
+// Search the tree for an entry with this crc that is not set yet.
+// The entries with the same crc are in the subtrees of the first one found.
+inline bool VerificationHashEntry::AnyUnset(const VerificationHashEntry *entry, u32 crc)
+{
+  while (entry)
+  {
+    if (entry->crc < crc)
+    {
+      entry = entry->right;
+    }
+    else if (entry->crc > crc)
+    {
+      entry = entry->left;
+    }
+    else
+    {
+      for (const VerificationHashEntry *same = entry; same; same = same->same)
+      {
+        if (!same->IsSet())
+          return true;
+      }
+      if (AnyUnset(entry->left, crc))
+        return true;
+      entry = entry->right;
+    }
+  }
+  return false;
 }
 
 // Search the tree for an entry with the correct hash
@@ -388,6 +420,19 @@ inline const VerificationHashEntry* VerificationHashTable::FindMatch(const Verif
   const VerificationHashEntry *nextentry = VerificationHashEntry::Search(hashtable[crc & hashmask], crc);
   if (0 == nextentry)
     return 0;
+
+  // If all entries with this crc are already set, the code below can return
+  // one only for a first block at offset 0, or for the suggested entry.
+  // In all other cases, do not compute the hash. Without this, a long run of
+  // a block that is in the set many times (e.g. zeros) costs one full block
+  // hash per byte.
+  if (!havehash
+      && checksummer.Offset() != 0
+      && (0 == suggestedentry || suggestedentry->Checksum() != crc)
+      && !VerificationHashEntry::AnyUnset(nextentry, crc))
+  {
+    return 0;
+  }
 
   // If we don't have the hash yet, get it
   if (!havehash)
